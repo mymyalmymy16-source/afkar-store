@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>متجر الأفكار</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif; }
+    body { margin: 0; background: #faf8f5; color: #1f2421; }
+    header {
+      background: #111827; color: #fff; padding: 16px 20px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      position: sticky; top: 0; z-index: 10;
+    }
+    .brand { font-size: 20px; font-weight: 800; cursor: pointer; user-select: none; }
+    .status { font-size: 12px; background: #1f2937; padding: 6px 10px; border-radius: 999px; color: #a7f3d0; }
+    main { max-width: 1000px; margin: 24px auto; padding: 0 16px 60px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; }
+    .card {
+      background: #fff; border: 1px solid #e5e7eb; border-radius: 16px; padding: 16px;
+      display: flex; flex-direction: column; justify-content: space-between; gap: 12px;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.04);
+    }
+    .card h3 { margin: 0 0 6px; font-size: 17px; }
+    .meta { display: flex; justify-content: space-between; align-items: center; font-size: 14px; color: #4b5563; }
+    .price { font-weight: 800; color: #111827; font-size: 16px; }
+    .stock.out { color: #b91c1c; font-weight: 700; }
+    button {
+      border: 0; border-radius: 10px; padding: 10px 14px; cursor: pointer;
+      font-weight: 700; background: #111827; color: #fff;
+    }
+    button:disabled { background: #9ca3af; cursor: not-allowed; }
+    button.secondary { background: #e5e7eb; color: #111827; }
+    button.danger { background: #dc2626; color: #fff; }
+    .admin-panel {
+      margin-top: 36px; background: #fff; border: 2px solid #111827;
+      border-radius: 18px; padding: 20px; display: none;
+    }
+    .admin-panel.open { display: block; }
+    .form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin: 14px 0; }
+    input {
+      width: 100%; padding: 10px 12px; border: 1px solid #d1d5db; border-radius: 10px; font-size: 14px;
+    }
+    table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 14px; }
+    th, td { border-bottom: 1px solid #e5e7eb; padding: 10px 8px; text-align: right; }
+    .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .hint { font-size: 12px; color: #6b7280; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand" id="brandLogo" title="اضغط 5 مرات لفتح الإدارة">متجر الأفكار</div>
+    <div class="status" id="syncStatus">جاري الاتصال بـ Firestore...</div>
+  </header>
+
+  <main>
+    <div class="grid" id="productsGrid"></div>
+
+    <section class="admin-panel" id="adminPanel">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+        <h2 style="margin:0;">لوحة الإدارة — متجر الأفكار</h2>
+        <button class="secondary" id="closeAdminBtn">إغلاق</button>
+      </div>
+
+      <form id="productForm" class="form-row">
+        <input type="hidden" id="editId" />
+        <input type="text" id="prodName" placeholder="اسم المنتج (مثال: بوكس هدايا)" required />
+        <input type="number" step="0.01" id="prodPrice" placeholder="السعر" required />
+        <input type="number" min="0" id="prodStock" placeholder="الكمية المتوفرة" required />
+        <button type="submit" id="saveProdBtn">حفظ المنتج</button>
+      </form>
+
+      <table>
+        <thead>
+          <tr>
+            <th>المنتج</th>
+            <th>السعر</th>
+            <th>المخزون</th>
+            <th>إجراءات</th>
+          </tr>
+        </thead>
+        <tbody id="adminTableBody"></tbody>
+      </table>
+      <div class="hint">التعديلات تنحفظ مباشرة في Firestore وتظهر للزبائن فوراً.</div>
+    </section>
+  </main>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import {
+      getFirestore, collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc, query, orderBy
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyCTUFLVwzslZ6NwoJ-dq3gdEAcGlh7Cc7Q",
+      authDomain: "afkar-store-90efa.firebaseapp.com",
+      projectId: "afkar-store-90efa",
+      storageBucket: "afkar-store-90efa.firebasestorage.app",
+      messagingSenderId: "867105827703",
+      appId: "1:867105827703:web:fc2ebf9478bac784f2cf72",
+      measurementId: "G-067Q63JM9Q"
+    };
+
+    const ADMIN_CODE = "336699";
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+    const productsRef = collection(db, "products");
+
+    const grid = document.getElementById("productsGrid");
+    const statusEl = document.getElementById("syncStatus");
+    const adminPanel = document.getElementById("adminPanel");
+    const tableBody = document.getElementById("adminTableBody");
+    const form = document.getElementById("productForm");
+
+    let logoClicks = 0;
+    document.getElementById("brandLogo").addEventListener("click", () => {
+      logoClicks++;
+      if (logoClicks >= 5) {
+        logoClicks = 0;
+        const code = prompt("أدخل رمز الإدارة:");
+        if (code === ADMIN_CODE) {
+          adminPanel.classList.add("open");
+          adminPanel.scrollIntoView({ behavior: "smooth" });
+        } else if (code !== null) {
+          alert("الرمز غير صحيح");
+        }
+      }
+    });
+
+    document.getElementById("closeAdminBtn").addEventListener("click", () => {
+      adminPanel.classList.remove("open");
+    });
+
+    function renderStore(items) {
+      grid.innerHTML = "";
+      tableBody.innerHTML = "";
+
+      if (!items.length) {
+        grid.innerHTML = "<p>لا توجد منتجات مضافة حالياً. افتح لوحة الإدارة لإضافة أول منتج.</p>";
+      }
+
+      items.forEach((item) => {
+        const stock = Number(item.stock ?? 0);
+        const card = document.createElement("div");
+        card.className = "card";
+        card.innerHTML = `
+          <div>
+            <h3>${escapeHtml(item.name || "")}</h3>
+            <div class="meta">
+              <span class="price">${Number(item.price || 0)} ر.س</span>
+              <span class="stock ${stock <= 0 ? "out" : ""}">${stock > 0 ? `متبقي: ${stock}` : "نفد"}</span>
+            </div>
+          </div>
+          <button ${stock <= 0 ? "disabled" : ""}>${stock > 0 ? "طلب المنتج" : "غير متوفر"}</button>
+        `;
+        card.querySelector("button").addEventListener("click", async () => {
+          if (stock <= 0) return;
+          await updateDoc(doc(db, "products", item.id), { stock: stock - 1 });
+        });
+        grid.appendChild(card);
+
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${escapeHtml(item.name || "")}</td>
+          <td>${Number(item.price || 0)}</td>
+          <td>${stock}</td>
+          <td class="actions">
+            <button class="secondary edit-btn">تعديل</button>
+            <button class="danger del-btn">حذف</button>
+          </td>
+        `;
+        tr.querySelector(".edit-btn").addEventListener("click", () => {
+          document.getElementById("editId").value = item.id;
+          document.getElementById("prodName").value = item.name || "";
+          document.getElementById("prodPrice").value = item.price ?? 0;
+          document.getElementById("prodStock").value = stock;
+          document.getElementById("saveProdBtn").textContent = "تحديث المنتج";
+        });
+        tr.querySelector(".del-btn").addEventListener("click", async () => {
+          if (confirm("حذف هذا المنتج؟")) {
+            await deleteDoc(doc(db, "products", item.id));
+          }
+        });
+        tableBody.appendChild(tr);
+      });
+    }
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const id = document.getElementById("editId").value;
+      const payload = {
+        name: document.getElementById("prodName").value.trim(),
+        price: Number(document.getElementById("prodPrice").value),
+        stock: Number(document.getElementById("prodStock").value)
+      };
+
+      if (id) {
+        await updateDoc(doc(db, "products", id), payload);
+      } else {
+        await addDoc(productsRef, payload);
+      }
+
+      form.reset();
+      document.getElementById("editId").value = "";
+      document.getElementById("saveProdBtn").textContent = "حفظ المنتج";
+    });
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, (m) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[m]));
+    }
+
+    onSnapshot(query(productsRef, orderBy("name")), (snapshot) => {
+      statusEl.textContent = "متصل بـ Firestore";
+      const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+      renderStore(items);
+    }, (err) => {
+      statusEl.textContent = "خطأ في الاتصال";
+      console.error(err);
+    });
+  </script>
+</body>
+</html>
